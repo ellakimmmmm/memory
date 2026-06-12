@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>럭셔리 메모리 챌린지</title>
+    <style>
+        :root {
+            --primary: #2c3e50;
+            --secondary: #3498db;
+            --card-back: #1a2a6c;
+            --bg: #f8f9fa;
+        }
+        body { font-family: 'Segoe UI', sans-serif; text-align: center; background-color: var(--bg); color: var(--primary); padding: 20px; }
+        .game-container { max-width: 600px; margin: 0 auto; background: white; padding: 20px; border-radius: 15px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+        
+        #game-board { display: grid; gap: 12px; margin: 20px auto; justify-content: center; perspective: 1000px; }
+        
+        .card { 
+            width: 70px; height: 90px; 
+            cursor: pointer;
+            position: relative;
+            transform-style: preserve-3d;
+            transition: transform 0.6s;
+        }
+        .card.flipped { transform: rotateY(180deg); }
+        
+        .card-inner { position: absolute; width: 100%; height: 100%; backface-visibility: hidden; display: flex; align-items: center; justify-content: center; border-radius: 10px; border: 2px solid #0f172a; }
+        
+        /* 뒷면 */
+        .card-back { background: var(--card-back); color: rgba(255, 255, 255, 0.3); font-size: 2rem; }
+        .card-back::after { content: '♥'; }
+        
+        /* 앞면 */
+        .card-front { background: white; color: var(--primary); transform: rotateY(180deg); font-weight: bold; font-size: 1.5rem; border: 2px solid var(--secondary); }
+        
+        #status { font-size: 1.2rem; font-weight: bold; margin: 15px 0; }
+        .btn-group button, #reset-btn { padding: 10px 15px; margin: 5px; font-size: 0.9rem; border-radius: 5px; cursor: pointer; border: none; background-color: var(--primary); color: white; transition: 0.2s; }
+        .btn-group button:hover, #reset-btn:hover { background-color: var(--secondary); }
+        
+        #records { margin-top: 20px; padding: 10px; background: #f1f4f7; border-radius: 8px; font-size: 0.9rem; }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <h1>Memory Challenge</h1>
+        <div id="setup" class="btn-group">
+            <p>난이도를 선택하세요:</p>
+            <button onclick="startGame(1)">레벨 1</button>
+            <button onclick="startGame(2)">레벨 2</button>
+            <button onclick="startGame(3)">레벨 3</button>
+            <div id="records">
+                <h3>최고 기록 (남은 시간 기준)</h3>
+                <p>레벨 1: <span id="rec-1">-</span></p>
+                <p>레벨 2: <span id="rec-2">-</span></p>
+                <p>레벨 3: <span id="rec-3">-</span></p>
+            </div>
+        </div>
+        <div id="game-ui" style="display:none;">
+            <div id="status">제한 시간: <span id="timer">0</span>초</div>
+            <div id="game-board"></div>
+            <button id="reset-btn" onclick="resetToMenu()">메인 화면으로 돌아가기</button>
+        </div>
+    </div>
+
+    <script>
+        let flippedCards = [], matches = 0, timer = 0, gameInterval = null, currentLevel = 0;
+        const emojiSet = ['🍎', '🍋', '🍇', '🍓', '🍒', '🍑', '🍍', '🥝', '🍉', '🍊'];
+
+        window.onload = updateRecords;
+
+        function updateRecords() {
+            for(let i=1; i<=3; i++) {
+                const val = localStorage.getItem('best-'+i);
+                document.getElementById('rec-'+i).innerText = (val !== null) ? val + '초' : '-';
+            }
+        }
+
+        const playSuccessSound = () => {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const notes = [523.25, 659.25, 783.99];
+            notes.forEach((freq, index) => {
+                setTimeout(() => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.frequency.value = freq;
+                    osc.type = 'sine';
+                    gain.gain.setValueAtTime(0.1, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
+                    osc.start(); osc.stop(ctx.currentTime + 0.3);
+                }, index * 80);
+            });
+        };
+
+        function resetToMenu() {
+            clearInterval(gameInterval);
+            document.getElementById('setup').style.display = 'block';
+            document.getElementById('game-ui').style.display = 'none';
+            updateRecords();
+        }
+
+        function startGame(level) {
+            currentLevel = level;
+            clearInterval(gameInterval);
+            document.getElementById('setup').style.display = 'none';
+            document.getElementById('game-ui').style.display = 'block';
+            
+            const board = document.getElementById('game-board');
+            let count = level == 1 ? 8 : (level == 2 ? 12 : 20);
+            let cols = level == 1 ? 4 : (level == 2 ? 4 : 5);
+            
+            board.style.gridTemplateColumns = `repeat(${cols}, 70px)`;
+            board.innerHTML = '';
+            matches = 0; flippedCards = [];
+            timer = level == 1 ? 20 : (level == 2 ? 30 : 45);
+            document.getElementById('timer').innerText = timer;
+
+            let contents = [];
+            if(level === 3) {
+                contents = emojiSet.slice(0, count/2);
+            } else {
+                contents = Array.from({length: count/2}, (_, i) => (i+1).toString());
+            }
+
+            let vals = [...contents, ...contents].sort(() => Math.random() - 0.5);
+
+            vals.forEach(val => {
+                const card = document.createElement('div');
+                card.className = 'card';
+                card.dataset.val = val;
+                card.innerHTML = `<div class="card-inner card-back"></div><div class="card-inner card-front">${val}</div>`;
+                card.onclick = () => flipCard(card);
+                board.appendChild(card);
+            });
+
+            gameInterval = setInterval(() => {
+                timer--;
+                document.getElementById('timer').innerText = timer;
+                if(timer <= 0) { 
+                    clearInterval(gameInterval); 
+                    alert('시간 초과! 게임 오버!'); 
+                    resetToMenu();
+                }
+            }, 1000);
+        }
+
+        function flipCard(card) {
+            if(flippedCards.length < 2 && !card.classList.contains('flipped')) {
+                card.classList.add('flipped');
+                flippedCards.push(card);
+
+                if(flippedCards.length === 2) {
+                    if(flippedCards[0].dataset.val === flippedCards[1].dataset.val) {
+                        playSuccessSound();
+                        matches++;
+                        flippedCards = [];
+                        if(matches === document.querySelectorAll('.card').length / 2) {
+                            clearInterval(gameInterval);
+                            let score = timer;
+                            let best = localStorage.getItem('best-'+currentLevel);
+                            
+                            // 최고 기록 갱신 로직: 남은 시간이 더 큰 경우
+                            if(best === null || score > parseInt(best)) {
+                                localStorage.setItem('best-'+currentLevel, score);
+                                alert('축하합니다! 최고 기록 달성: ' + score + '초');
+                            } else {
+                                alert('성공! 남은 시간: ' + score + '초');
+                            }
+                            resetToMenu();
+                        }
+                    } else {
+                        setTimeout(() => {
+                            flippedCards.forEach(c => c.classList.remove('flipped'));
+                            flippedCards = [];
+                        }, 800);
+                    }
+                }
+            }
+        }
+    </script>
+</body>
+</html>
